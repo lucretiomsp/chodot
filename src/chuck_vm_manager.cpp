@@ -76,6 +76,13 @@ void ChuckVMManager::_bind_methods()
 	ClassDB::bind_method(D_METHOD("set_audio_stream_player", "p_audio_stream_player"), &ChuckVMManager::set_audio_stream_player);
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "AudioStreamPlayer", PROPERTY_HINT_NODE_TYPE, "AudioStreamPlayer"), "set_audio_stream_player", "get_audio_stream_player");
 
+	ClassDB::bind_method(D_METHOD("set_audio_stream_players", "players"), &ChuckVMManager::set_audio_stream_players);
+	ClassDB::bind_method(D_METHOD("get_audio_stream_players"), &ChuckVMManager::get_audio_stream_players);
+	ADD_PROPERTY(PropertyInfo(Variant::ARRAY, "audio_stream_players", PROPERTY_HINT_TYPE_STRING,
+		String::num(Variant::OBJECT) + "/" + String::num(PROPERTY_HINT_NODE_TYPE) + ":AudioStreamPlayer"),
+		"set_audio_stream_players", "get_audio_stream_players");
+	ClassDB::bind_method(D_METHOD("get_output_peak", "index"), &ChuckVMManager::get_output_peak);
+
 	ClassDB::bind_method(D_METHOD("hello_node"), &ChuckVMManager::hello_node);
 
     ClassDB::bind_method(D_METHOD("get_shred_ids"), &ChuckVMManager::get_shred_ids);
@@ -115,7 +122,7 @@ ChuckVMManager::ChuckVMManager()
     // number of input channels
     the_chuck->setParam( CHUCK_PARAM_INPUT_CHANNELS, 2 );
     // number of output channels
-    the_chuck->setParam( CHUCK_PARAM_OUTPUT_CHANNELS, 2 );
+    the_chuck->setParam( CHUCK_PARAM_OUTPUT_CHANNELS, MAX_OUTPUT_PLAYERS * 2 );
     // whether to halt the VM when there is no more shred running
     the_chuck->setParam( CHUCK_PARAM_VM_HALT, FALSE );
     // set hint so internally can advise things like async data writes etc.
@@ -176,35 +183,7 @@ void ChuckVMManager::_process(double delta)
     // just don't know how to get a singleton to update at the moment.
     MySingleton::get_singleton()->process_global_variable_callback_results();
 
-    // check if we have an audio stream player
-    if (audio_stream_player == nullptr)
-    {
-        return;
-    }
-
-    if (audio_stream_player->is_playing())
-    {
-        // Get the stream playback
-        Ref<AudioStreamGeneratorPlayback> p = audio_stream_player->get_stream_playback();
-        if (p.is_valid())
-        {
-            // Get the number of frames available
-            t_CKINT nframes = std::min((t_CKINT)p->get_frames_available(), g_bufferSize);
-
-            // Fill buffers with audio data
-            the_chuck->run(g_inputBuffer, g_outputBuffer, nframes);
-            
-            PackedVector2Array out_buffer_frames;
-            out_buffer_frames.resize(nframes);
-            for (int i = 0; i < nframes; i++) {
-                out_buffer_frames[i] = Vector2(g_outputBuffer[i * 2], g_outputBuffer[i * 2 + 1]);
-            }
-
-            // Push the audio data to the stream
-            p->push_buffer(out_buffer_frames);
-
-        }
-    }
+    process_audio();
 
     // Attempt to get all registered variables every frame.
     // Callbacks will come in and be processed on the beginning of the next frame.
@@ -229,6 +208,114 @@ void ChuckVMManager::_process(double delta)
             MySingleton::get_singleton()->add_new_callback_context(newCallbackContext);
             the_chuck->globals()->getGlobalString(newCallbackContext.m_variableName.c_str(), newCallbackContext.m_callbackID, &MySingleton::get_global_string_callback);
         }
+    }
+}
+
+//-----------------------------------------------------------------------------
+// Audio output
+//-----------------------------------------------------------------------------
+
+AudioStreamPlayer* ChuckVMManager::get_player_at(size_t index) const
+{
+    if (index >= audio_stream_player_ids.size()) {
+        return nullptr;
+    }
+    return Object::cast_to<AudioStreamPlayer>(ObjectDB::get_instance(audio_stream_player_ids[index]));
+}
+
+void ChuckVMManager::set_audio_stream_player(AudioStreamPlayer* p_audio_stream_player)
+{
+    ObjectID id = p_audio_stream_player ? ObjectID(p_audio_stream_player->get_instance_id()) : ObjectID();
+    if (audio_stream_player_ids.empty()) {
+        audio_stream_player_ids.push_back(id);
+    } else {
+        audio_stream_player_ids[0] = id;
+    }
+}
+
+AudioStreamPlayer* ChuckVMManager::get_audio_stream_player() const
+{
+    return get_player_at(0);
+}
+
+void ChuckVMManager::set_audio_stream_players(const TypedArray<AudioStreamPlayer>& players)
+{
+    audio_stream_player_ids.clear();
+    for (int i = 0; i < players.size() && i < MAX_OUTPUT_PLAYERS; ++i) {
+        AudioStreamPlayer* player = Object::cast_to<AudioStreamPlayer>(players[i]);
+        audio_stream_player_ids.push_back(player ? ObjectID(player->get_instance_id()) : ObjectID());
+    }
+    if (players.size() > MAX_OUTPUT_PLAYERS) {
+        UtilityFunctions::push_warning("ChuckVMManager supports at most ", MAX_OUTPUT_PLAYERS, " output players; ignoring the rest.");
+    }
+}
+
+TypedArray<AudioStreamPlayer> ChuckVMManager::get_audio_stream_players() const
+{
+    TypedArray<AudioStreamPlayer> players;
+    for (size_t i = 0; i < audio_stream_player_ids.size(); ++i) {
+        players.push_back(get_player_at(i));
+    }
+    return players;
+}
+
+double ChuckVMManager::get_output_peak(int index) const
+{
+    if (index < 0 || (size_t)index >= output_peaks.size()) {
+        return 0.0;
+    }
+    return output_peaks[index];
+}
+
+void ChuckVMManager::process_audio()
+{
+    struct Target {
+        size_t index;
+        Ref<AudioStreamGeneratorPlayback> playback;
+    };
+    std::vector<Target> targets;
+
+    for (size_t i = 0; i < audio_stream_player_ids.size(); ++i) {
+        AudioStreamPlayer* player = get_player_at(i);
+        if (player == nullptr || !player->is_playing()) {
+            continue;
+        }
+        Ref<AudioStreamGeneratorPlayback> playback = player->get_stream_playback();
+        if (playback.is_valid()) {
+            targets.push_back({i, playback});
+        }
+    }
+    if (targets.empty()) {
+        return;
+    }
+
+    // Render only as much as every active player can accept.
+    t_CKINT nframes = g_bufferSize;
+    for (const Target& t : targets) {
+        nframes = std::min(nframes, (t_CKINT)t.playback->get_frames_available());
+    }
+
+    // Fill buffers with audio data
+    the_chuck->run(g_inputBuffer, g_outputBuffer, nframes);
+
+    const t_CKINT channels = the_chuck->getParamInt(CHUCK_PARAM_OUTPUT_CHANNELS);
+    if (output_peaks.size() < audio_stream_player_ids.size()) {
+        output_peaks.resize(audio_stream_player_ids.size(), 0.f);
+    }
+
+    for (const Target& t : targets) {
+        const t_CKINT left = (t_CKINT)t.index * 2;
+        PackedVector2Array frames;
+        frames.resize(nframes);
+        float peak = 0.f;
+        for (t_CKINT i = 0; i < nframes; i++) {
+            float l = g_outputBuffer[i * channels + left];
+            float r = g_outputBuffer[i * channels + left + 1];
+            peak = std::max(peak, std::max(std::abs(l), std::abs(r)));
+            frames[i] = Vector2(l, r);
+        }
+        output_peaks[t.index] = peak;
+        t.playback->push_buffer(frames);
     }
 }
 

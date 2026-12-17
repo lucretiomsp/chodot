@@ -5,6 +5,7 @@
 #include <godot_cpp/classes/node.hpp>
 #include <godot_cpp/classes/audio_stream_player.hpp>
 #include <godot_cpp/classes/resource.hpp>
+#include <godot_cpp/variant/typed_array.hpp>
 #include <chuck.h>
 #include <chuck_globals.h>
 
@@ -38,8 +39,16 @@ private:
 	// our audio buffer size
 	t_CKINT g_bufferSize = 0;
 
-	// Reference to godot audio stream player
-	AudioStreamPlayer* audio_stream_player = nullptr;
+	// ChucK output is rendered with MAX_OUTPUT_PLAYERS stereo pairs. Player i is fed
+	// channels (2i, 2i+1), so a shred can target it with e.g. `=> dac.chan(2)`.
+	static constexpr int MAX_OUTPUT_PLAYERS = 8;
+	// Output players, by ObjectID so a freed node is detected instead of dereferenced.
+	std::vector<ObjectID> audio_stream_player_ids;
+	// Peak sample of the last block pushed to each player, for meters and tests.
+	std::vector<float> output_peaks;
+
+	void process_audio();
+	AudioStreamPlayer* get_player_at(size_t index) const;
 
 	static std::unordered_map<std::string, ChuckVMManager*> instance_map;
 	std::vector<std::string> registered_events;
@@ -105,6 +114,12 @@ public:
 	String get_global_string(const String& name);
 
 	// Setters and Getters
-	void set_audio_stream_player(AudioStreamPlayer* p_audio_stream_player) { audio_stream_player = p_audio_stream_player; };
-	AudioStreamPlayer* get_audio_stream_player() const { return audio_stream_player; };
+	// Single-player convenience: the player at index 0.
+	void set_audio_stream_player(AudioStreamPlayer* p_audio_stream_player);
+	AudioStreamPlayer* get_audio_stream_player() const;
+	// All output players; player i receives ChucK channels 2i and 2i+1.
+	void set_audio_stream_players(const TypedArray<AudioStreamPlayer>& players);
+	TypedArray<AudioStreamPlayer> get_audio_stream_players() const;
+	// Peak sample (0..1+) of the last block sent to player `index`; 0 if none.
+	double get_output_peak(int index) const;
 };

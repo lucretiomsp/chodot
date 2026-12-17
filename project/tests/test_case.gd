@@ -47,6 +47,23 @@ func make_vm() -> ChuckVMManager:
 	return vm
 
 
+## Like make_vm(), but with `count` playing players assigned via audio_stream_players.
+func make_vm_with_players(count: int) -> ChuckVMManager:
+	var vm := ChuckVMManager.new()
+	var players: Array[AudioStreamPlayer] = []
+	for i in count:
+		var player := AudioStreamPlayer.new()
+		player.stream = AudioStreamGenerator.new()
+		add_child(player)
+		players.append(player)
+		_players.append(player)
+	vm.audio_stream_players = players
+	add_child(vm)
+	for player in players:
+		player.play()
+	return vm
+
+
 ## Waits until `cond` returns true. Returns false on timeout.
 func wait_until(cond: Callable, timeout_sec := 5.0) -> bool:
 	var waited := 0.0

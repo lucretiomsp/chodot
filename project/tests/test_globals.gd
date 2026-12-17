@@ -55,13 +55,16 @@ func test_set_string_global_visible_to_chuck() -> void:
 func test_broadcast_event_wakes_all_waiters() -> void:
 	var vm := make_vm()
 	vm.watch_global_int("count")
+	vm.watch_global_int("ready")
 	vm.run_code("""
-		global Event go; global int count;
+		global Event go; global int count; global int ready;
 		fun void waiter() { go => now; count++; }
 		spork ~ waiter(); spork ~ waiter();
+		10::ms => now;
+		1 => ready;
 		while (true) { 10::ms => now; }
 	""")
-	await tree.create_timer(0.3).timeout
+	assert_true(await wait_until(func(): return vm.get_global_int("ready") == 1), "shred should report ready")
 	vm.broadcast_global_event("go")
 	var ok := await wait_until(func(): return vm.get_global_int("count") == 2)
 	assert_true(ok, "both waiters should wake, got %s" % vm.get_global_int("count"))
