@@ -39,6 +39,35 @@ StreamRedirector *stderr_redirector = nullptr;
 StreamRedirector *stdout_redirector = nullptr;
 std::streambuf *original_stderr_buf = nullptr;
 std::streambuf *original_stdout_buf = nullptr;
+// The redirection is process-wide, so it is shared by every ChuckVMManager:
+// installed by the first one and removed when the last one goes away.
+static int redirect_users = 0;
+
+static void install_stream_redirects()
+{
+    if (redirect_users++ > 0) {
+        return;
+    }
+    original_stdout_buf = std::cout.rdbuf();
+    original_stderr_buf = std::cerr.rdbuf();
+    stdout_redirector = new StreamRedirector(original_stdout_buf);
+    stderr_redirector = new StreamRedirector(original_stderr_buf);
+    std::cout.rdbuf(stdout_redirector);
+    std::cerr.rdbuf(stderr_redirector);
+}
+
+static void remove_stream_redirects()
+{
+    if (redirect_users == 0 || --redirect_users > 0) {
+        return;
+    }
+    std::cout.rdbuf(original_stdout_buf);
+    std::cerr.rdbuf(original_stderr_buf);
+    CK_SAFE_DELETE( stdout_redirector );
+    CK_SAFE_DELETE( stderr_redirector );
+    original_stdout_buf = nullptr;
+    original_stderr_buf = nullptr;
+}
 
 
 void ChuckVMManager::_bind_methods()
@@ -71,13 +100,8 @@ void ChuckVMManager::_bind_methods()
 
 ChuckVMManager::ChuckVMManager()
 {
-    // Redirect stderr
-    std::cerr.rdbuf(stderr_redirector);
-    original_stdout_buf = std::cout.rdbuf();
-    stdout_redirector = new StreamRedirector(original_stdout_buf);
-    std::cout.rdbuf(stdout_redirector);
-    stderr_redirector = new StreamRedirector(original_stderr_buf);
-    std::cerr.rdbuf(stderr_redirector);
+    // Route ChucK's stdout/stderr into Godot's output
+    install_stream_redirects();
 
 	UtilityFunctions::print("Initiating Chuck...");
 
@@ -132,9 +156,8 @@ ChuckVMManager::~ChuckVMManager()
     // clean up ChucK
     CK_SAFE_DELETE( the_chuck );
 
-    // Restore original stderr
-    std::cerr.rdbuf(original_stderr_buf);
-    CK_SAFE_DELETE( stderr_redirector );
+    // Restore original stdout/stderr once the last VM is gone
+    remove_stream_redirects();
 }
 
 void ChuckVMManager::_ready()
@@ -487,8 +510,8 @@ void ChuckVMManager::alloc_global_buffers( t_CKINT bufferSize )
     g_inputBuffer = new SAMPLE[bufferSize * the_chuck->getParamInt(CHUCK_PARAM_INPUT_CHANNELS)];
     g_outputBuffer = new SAMPLE[bufferSize * the_chuck->getParamInt(CHUCK_PARAM_OUTPUT_CHANNELS)];
     // zero out
-    memset( g_inputBuffer, 0, bufferSize * the_chuck->getParamInt(CHUCK_PARAM_INPUT_CHANNELS) );
-    memset( g_outputBuffer, 0, bufferSize * the_chuck->getParamInt(CHUCK_PARAM_OUTPUT_CHANNELS) );
+    memset( g_inputBuffer, 0, sizeof(SAMPLE) * bufferSize * the_chuck->getParamInt(CHUCK_PARAM_INPUT_CHANNELS) );
+    memset( g_outputBuffer, 0, sizeof(SAMPLE) * bufferSize * the_chuck->getParamInt(CHUCK_PARAM_OUTPUT_CHANNELS) );
     // set the buffer size
     g_bufferSize = bufferSize;
 }
