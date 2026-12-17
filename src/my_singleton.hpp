@@ -54,4 +54,5 @@ public:
 
 	static void get_global_int_callback(t_CKINT callbackID, t_CKINT globalValue);
 	static void get_global_float_callback(t_CKINT callbackID, t_CKFLOAT globalValue);
+	static void get_global_string_callback(t_CKINT callbackID, const char* globalValue);
 };

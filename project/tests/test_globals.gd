@@ -96,3 +96,36 @@ func test_chuck_event_signal_emitted_to_godot() -> void:
 	vm.run_code("global Event ping; while (true) { ping.broadcast(); 50::ms => now; }")
 	var ok := await wait_until(func(): return received.has("ping"))
 	assert_true(ok, "chuck_event('ping') should be emitted")
+
+
+func test_read_string_global_written_by_chuck() -> void:
+	var vm := make_vm()
+	vm.watch_global_string("gs")
+	vm.run_code("global string gs; \"hello\" => gs; while (true) { 10::ms => now; }")
+	var ok := await wait_until(func(): return vm.get_global_string("gs") == "hello")
+	assert_true(ok, "string global should be 'hello', got '%s'" % vm.get_global_string("gs"))
+
+
+func test_string_global_round_trip_from_godot() -> void:
+	var vm := make_vm()
+	vm.watch_global_string("echo")
+	vm.run_code("global string gs; global string echo; while (true) { gs => echo; 10::ms => now; }")
+	vm.set_global_string("gs", "first")
+	assert_true(await wait_until(func(): return vm.get_global_string("echo") == "first"), "first value")
+	vm.set_global_string("gs", "second")
+	assert_true(await wait_until(func(): return vm.get_global_string("echo") == "second"),
+		"updated value, got '%s'" % vm.get_global_string("echo"))
+
+
+func test_string_global_utf8() -> void:
+	var vm := make_vm()
+	vm.watch_global_string("echo")
+	vm.run_code("global string gs; global string echo; while (true) { gs => echo; 10::ms => now; }")
+	vm.set_global_string("gs", "café")
+	var ok := await wait_until(func(): return vm.get_global_string("echo") == "café")
+	assert_true(ok, "utf8 should survive the round trip, got '%s'" % vm.get_global_string("echo"))
+
+
+func test_unwatched_string_global_is_empty() -> void:
+	var vm := make_vm()
+	assert_eq(vm.get_global_string("never_registered"), "")

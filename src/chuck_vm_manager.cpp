@@ -94,6 +94,8 @@ void ChuckVMManager::_bind_methods()
     ClassDB::bind_method(D_METHOD("watch_global_int", "name"), &ChuckVMManager::register_global_int);
     ClassDB::bind_method(D_METHOD("get_global_float", "name"), &ChuckVMManager::get_global_float);
     ClassDB::bind_method(D_METHOD("get_global_int", "name"), &ChuckVMManager::get_global_int);
+    ClassDB::bind_method(D_METHOD("watch_global_string", "name"), &ChuckVMManager::register_global_string);
+    ClassDB::bind_method(D_METHOD("get_global_string", "name"), &ChuckVMManager::get_global_string);
 
     ADD_SIGNAL(MethodInfo("chuck_event", PropertyInfo(Variant::STRING, "event")));
 };
@@ -221,6 +223,11 @@ void ChuckVMManager::_process(double delta)
         {
             MySingleton::get_singleton()->add_new_callback_context(newCallbackContext);
             the_chuck->globals()->getGlobalFloat(newCallbackContext.m_variableName.c_str(), newCallbackContext.m_callbackID, &MySingleton::get_global_float_callback);
+        }
+        else if (registered_global_variables[i].type == GlobalVariableContainer::Type::String)
+        {
+            MySingleton::get_singleton()->add_new_callback_context(newCallbackContext);
+            the_chuck->globals()->getGlobalString(newCallbackContext.m_variableName.c_str(), newCallbackContext.m_callbackID, &MySingleton::get_global_string_callback);
         }
     }
 }
@@ -457,6 +464,29 @@ void ChuckVMManager::register_global_int(const String& name)
     newContainer.type = GlobalVariableContainer::Type::Int;
     newContainer.value = (t_CKINT)0;
     registered_global_variables.push_back(newContainer);
+}
+
+void ChuckVMManager::register_global_string(const String& name)
+{
+    GlobalVariableContainer newContainer;
+    newContainer.name = name.utf8().get_data();
+    newContainer.type = GlobalVariableContainer::Type::String;
+    newContainer.value = std::string();
+    registered_global_variables.push_back(newContainer);
+}
+
+String ChuckVMManager::get_global_string(const String& name)
+{
+    std::string stdName = name.utf8().get_data();
+    if (const GlobalVariableContainer* container = find_registered_global_variable(stdName))
+    {
+        if (container->value.has_value())
+        {
+            return String::utf8(std::any_cast<std::string>(container->value).c_str());
+        }
+    }
+
+    return String();
 }
 
 t_CKFLOAT ChuckVMManager::get_global_float(const String& name)

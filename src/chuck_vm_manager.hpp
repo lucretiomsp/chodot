@@ -20,7 +20,8 @@ public:
 		enum class Type
 		{
 			Int,
-			Float
+			Float,
+			String
 		};
 		Type type;
 		std::string name;
@@ -97,9 +98,11 @@ public:
 	void set_global_int(const String& name, int value);
 	void register_global_float(const String& name);
 	void register_global_int(const String& name);
+	void register_global_string(const String& name);
 	GlobalVariableContainer* find_registered_global_variable(const std::string& name);
 	t_CKFLOAT get_global_float(const String& name);
 	int64_t get_global_int(const String& name);
+	String get_global_string(const String& name);
 
 	// Setters and Getters
 	void set_audio_stream_player(AudioStreamPlayer* p_audio_stream_player) { audio_stream_player = p_audio_stream_player; };

@@ -124,3 +124,15 @@ void MySingleton::get_global_float_callback(t_CKINT callbackID, t_CKFLOAT global
 	std::lock_guard<std::mutex> lock(get_singleton()->m_callbackResultMutex);
     get_singleton()->m_callbackResults.push(newCallbackResult);
 }
+
+void MySingleton::get_global_string_callback(t_CKINT callbackID, const char* globalValue)
+{
+    CallbackResult newCallbackResult;
+    newCallbackResult.m_callbackID = callbackID;
+    // Copy: ChucK owns the char* and it is only valid during the callback.
+    newCallbackResult.m_variableValue = std::string(globalValue != nullptr ? globalValue : "");
+
+	// Quickly collect results to be processed later, all in one batch.
+	std::lock_guard<std::mutex> lock(get_singleton()->m_callbackResultMutex);
+    get_singleton()->m_callbackResults.push(newCallbackResult);
+}
