@@ -2,6 +2,7 @@
 🚧 **This project is currently in _early_ development.** 🚧
 
 Chodot is a Godot Engine extension that integrates the ChucK Language, enhancing your game development projects with powerful audio capabilities.
+Learn how to install and use it [here](https://github.com/lucretiomsp/chodot/wiki/welcome-to-Chodot)
 
 ## Features (wishlist)
 
